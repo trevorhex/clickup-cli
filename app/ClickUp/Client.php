@@ -97,6 +97,28 @@ class Client
         return $this->put("/comment/{$commentId}", ['comment' => $blocks]);
     }
 
+    /**
+     * Upload a file to a task's attachments. Comments show it inline by referring to
+     * the returned attachment (CommentMarkup builds that block).
+     *
+     * @return array{id: string, title: string, url: string, extension?: string, thumbnail_large?: string}
+     */
+    public function uploadAttachment(string $taskId, string $path): array
+    {
+        $file = fopen($path, 'r') ?: throw new RuntimeException("Can't read {$path}.");
+
+        try {
+            return $this->request()->timeout(120)->attach('attachment', $file, basename($path))
+                ->post("/task/{$taskId}/attachment")->throw()->json() ?? [];
+        } catch (RequestException $e) {
+            throw new RuntimeException('Uploading '.basename($path)." failed ({$e->response->status()}): ".($e->response->json('err') ?? $e->response->reason()), previous: $e);
+        } catch (ConnectionException $e) {
+            throw new RuntimeException("Couldn't reach ClickUp: {$e->getMessage()}", previous: $e);
+        } finally {
+            is_resource($file) && fclose($file);
+        }
+    }
+
     public function createTask(string $listId, array $data): array
     {
         return $this->post("/list/{$listId}/task", $data);

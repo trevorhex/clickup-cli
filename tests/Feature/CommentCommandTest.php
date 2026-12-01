@@ -120,3 +120,56 @@ it('tags a typed full name once, without repeating the last name', function () {
         ['type' => 'tag', 'user' => ['id' => 7], 'text' => '@Heather Worthan'],
     ]);
 });
+
+it('uploads files written as ![caption](path) and shows images inline, other files as links', function () {
+    $dir = sys_get_temp_dir().'/cu-files-'.uniqid();
+    mkdir($dir);
+    file_put_contents("{$dir}/Screen shot 1.png", 'PNG');
+    file_put_contents("{$dir}/folio.pdf", 'PDF');
+    file_put_contents("{$dir}/note.md", "### Step 1\n![](Screen shot 1.png)\n![Printed folio](folio.pdf)\nDone, cost \$5.00");
+
+    Http::fake([
+        '*/task/abc123/attachment' => function (Request $r) {
+            $name = str_contains($r->body(), 'folio.pdf') ? 'folio.pdf' : 'Screen shot 1.png';
+
+            return Http::response([
+                'id' => $name === 'folio.pdf' ? 'b2.pdf' : 'a1.png',
+                'title' => $name,
+                'extension' => pathinfo($name, PATHINFO_EXTENSION),
+                'url' => 'https://t1.p.clickup-attachments.com/t1/x/'.rawurlencode($name),
+                'thumbnail_large' => 'https://t1.p.clickup-attachments.com/t1/x/large.png',
+            ]);
+        },
+    ]);
+
+    $this->artisan("comment abc123 -f \"{$dir}/note.md\"")
+        ->expectsOutputToContain('Uploaded Screen shot 1.png')
+        ->expectsOutputToContain('Uploaded folio.pdf')
+        ->assertSuccessful();
+
+    Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/task/abc123/attachment') && $r->isMultipart());
+    Http::assertSent(function (Request $r) {
+        if ($r->method() !== 'POST' || ! str_ends_with($r->url(), '/task/abc123/comment')) {
+            return false;
+        }
+
+        $blocks = $r['comment'];
+
+        return $blocks[2]['type'] === 'image'
+            && $blocks[2]['image']['id'] === 'a1.png'
+            && $blocks[2]['image']['extension'] === 'image/png'
+            && $blocks[2]['text'] === 'Screen shot 1.png'
+            && $blocks[4] === ['text' => 'Printed folio', 'attributes' => ['link' => 'https://t1.p.clickup-attachments.com/t1/x/folio.pdf']]
+            && $blocks[6]['text'] === 'Done, cost $5.00';
+    });
+});
+
+it('refuses before uploading anything when a file is missing', function () {
+    Http::fake(['*/task/abc123/attachment' => Http::response(['id' => 'x'])]);
+
+    $this->artisan('comment abc123 "![](/nope/missing.png)"')
+        ->expectsOutputToContain("Can't read /nope/missing.png")
+        ->assertFailed();
+
+    Http::assertNothingSent();
+});

@@ -39,6 +39,8 @@ Comments (`cu comment` and `cu update -c`) are sent as ClickUp rich text, conver
 
 `@name` tags (and notifies) a person who's a member of the task's list, matched like assignees: `@heather` finds Heather Worthan, as does part of their email. If two people match, use more of the name with the spaces dropped (`@heatherw`). A handle that matches nobody stays plain text with a warning, and an email address like `a@b.com` is never treated as a mention. `@` inside `` `code` ``, `**bold**` or a link isn't a tag either.
 
+A line that is only `![caption](path)` uploads that file to the task and shows it in the comment: images inline, other files (PDFs…) as a link named by the caption. Paths may contain spaces; `~/` is your home folder, and a relative path is read from the `-f` file's folder (or the current one). Every file is checked before anything is uploaded. Web addresses in `![…](https://…)` are left as text.
+
 Editing replaces the whole comment. `cu show` prints each comment's ID next to its date. Writing the comment in a file and passing `-f` avoids the shell expanding `$` amounts in double quotes.
 
 ### Fuzzy input
@@ -69,6 +71,7 @@ cu update 868hyw6e4 868hyw6e2 --done -c "Verified on staging"
 cu update 868hyw6e4 -s review -a heather -d fri
 cu comment 868hyw6e4 -f notes.md
 cu comment 868hyw6e4 -f notes.md -e last
+cu comment 868hyw6e4 -f evidence.md   # with lines like ![](~/Desktop/after.png)
 cu download 868hyw6e4 2 invoice -o ~/Downloads
 cu create "Gift card checkout" -l "spa book" -p high -d +3d
 ```

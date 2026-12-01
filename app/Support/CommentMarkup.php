@@ -11,23 +11,35 @@ namespace App\Support;
  * shows Markdown literally, so comments are sent as blocks instead.
  *
  * Supported: "# " to "### " headings, "- " / "* " bullets, "1. " numbered
- * items, **bold**, `code`, [text](url) links and @mentions. Anything else is
- * plain text.
+ * items, **bold**, `code`, [text](url) links and @mentions. A line that is only
+ * ![caption](path) shows an uploaded file: inline for an image, as a link
+ * otherwise. Anything else is plain text.
  */
 class CommentMarkup
 {
+    /** A line that is only "![caption](path)"; the path may contain spaces. */
+    private const FILE_LINE = '/^!\[([^\]]*)\]\((.+)\)$/u';
+
     /** "@heather" or "@heather.w", but not the "@" in an email address. */
     private const MENTION = '(?<![\w.@])@\w(?:[\w.-]*\w)?';
 
     /**
      * @param  array<string, array{id: int, username: string}>  $people  lowercase name as typed after "@" => user, from resolving mentions()
+     * @param  array<string, array>  $uploads  path as written in files() => the attachment ClickUp returned for it
      * @return list<array>
      */
-    public static function toBlocks(string $markdown, array $people = []): array
+    public static function toBlocks(string $markdown, array $people = [], array $uploads = []): array
     {
         $blocks = [];
 
         foreach (self::lines($markdown) as $line) {
+            if (preg_match(self::FILE_LINE, trim($line), $m) && isset($uploads[$m[2]])) {
+                $blocks[] = self::fileBlock($uploads[$m[2]], $m[1]);
+                $blocks[] = ['text' => "\n", 'attributes' => []];
+
+                continue;
+            }
+
             [$format, $content] = self::lineFormat($line);
 
             array_push($blocks, ...self::inline($content, $people));
@@ -68,6 +80,54 @@ class CommentMarkup
         }
 
         return array_values(array_unique($mentions, SORT_REGULAR));
+    }
+
+    /**
+     * The files a comment shows, as written in its "![caption](path)" lines.
+     * Web addresses are left alone: only local files are uploaded.
+     *
+     * @return list<string>
+     */
+    public static function files(string $markdown): array
+    {
+        $paths = [];
+
+        foreach (self::lines($markdown) as $line) {
+            if (preg_match(self::FILE_LINE, trim($line), $m) && ! preg_match('#^[a-z][a-z0-9+.-]*://#i', $m[2])) {
+                $paths[] = $m[2];
+            }
+        }
+
+        return array_values(array_unique($paths));
+    }
+
+    /**
+     * An uploaded attachment as a comment block, shaped like the ones ClickUp's
+     * editor makes: an image shows inline, any other file as a link to it.
+     */
+    private static function fileBlock(array $attachment, string $caption): array
+    {
+        $title = $attachment['title'] ?? basename((string) ($attachment['url'] ?? 'file'));
+        $extension = strtolower((string) ($attachment['extension'] ?? pathinfo($title, PATHINFO_EXTENSION)));
+
+        if (! in_array($extension, ['png', 'jpg', 'jpeg', 'gif', 'webp'], true)) {
+            return ['text' => $caption !== '' ? $caption : $title, 'attributes' => ['link' => $attachment['url']]];
+        }
+
+        $image = [
+            'id' => $attachment['id'],
+            'name' => $title,
+            'title' => $title,
+            'type' => $extension,
+            'extension' => 'image/'.($extension === 'jpg' ? 'jpeg' : $extension),
+            'thumbnail_large' => $attachment['thumbnail_large'] ?? $attachment['url'],
+            'thumbnail_medium' => $attachment['thumbnail_medium'] ?? $attachment['thumbnail_large'] ?? $attachment['url'],
+            'thumbnail_small' => $attachment['thumbnail_small'] ?? $attachment['url'],
+            'url' => $attachment['url'],
+            'uploaded' => true,
+        ];
+
+        return ['type' => 'image', 'text' => $caption !== '' ? $caption : $title, 'image' => $image, 'attributes' => ['data-id' => $attachment['id']]];
     }
 
     /** @return list<string> */

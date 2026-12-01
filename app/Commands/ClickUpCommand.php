@@ -134,9 +134,10 @@ abstract class ClickUpCommand extends Command
      * Turn a comment's Markdown into ClickUp blocks, tagging each @mention that
      * matches one person who can see the task.
      *
+     * @param  array<string, array>  $uploads  from uploadCommentFiles()
      * @return list<array>
      */
-    protected function commentBlocks(string $text, string $listId): array
+    protected function commentBlocks(string $text, string $listId, array $uploads = []): array
     {
         $people = [];
 
@@ -171,7 +172,7 @@ abstract class ClickUpCommand extends Command
             $people[$handle] = ['id' => $id, 'username' => $this->memberNames[$listId][$id]];
         }
 
-        return CommentMarkup::toBlocks($text, $people);
+        return CommentMarkup::toBlocks($text, $people, $uploads);
     }
 
     /** @var array<string, array<int, string>> list ID => user ID => username */

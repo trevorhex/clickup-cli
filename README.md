@@ -23,6 +23,7 @@ Settings (workspace, default list) live in `~/.config/cu/config.json`, and a lis
 |---|---|
 | `cu me [--switch]` | Verify the token and pick a default workspace |
 | `cu tasks [search]` | Your open tasks. `-s status` (repeatable), `-l list`, `-d today\|overdue\|week\|YYYY-MM-DD`, `--closed`, `--everyone`, `--sort=due\|priority\|status\|updated\|list`, `--limit`, `--json` |
+| `cu search <keywords>...` | Find tasks anywhere in the workspace whose name, description, tags or custom ID contain every keyword (quote a phrase to match it whole). Name matches rank first, then the most recently updated. `--mine`, `--closed`, `-l list`, `--limit` (default 25), `--json` |
 | `cu show <id>` | Details, description, subtasks, checklists, attachments and the last 5 comments. `-c N` (up to 25), `--open`, `--json` |
 | `cu update <id>...` | `-s status`, `--done`, `-p priority`, `-d due`, `--name`, `--desc`, `-a`/`-u` assignee (repeatable), `-c comment`. With one ID and no flags, prompts for a new status |
 | `cu comment <id> [msg]` | Add a comment in Markdown (prompts if there's no message). `-f file` reads it from a file, `-e comment-id` (or `-e last` for your newest) edits an existing comment instead |
@@ -62,6 +63,7 @@ If you're a guest in a workspace, ClickUp hides its spaces from you. `cu lists` 
 ```bash
 cu tasks -d overdue --sort=priority
 cu tasks booking -l reserv -s todo
+cu search "gift card" refund --closed
 cu show 868hyw6e4
 cu update 868hyw6e4 868hyw6e2 --done -c "Verified on staging"
 cu update 868hyw6e4 -s review -a heather -d fri

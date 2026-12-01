@@ -41,6 +41,8 @@ Comments (`cu comment` and `cu update -c`) are sent as ClickUp rich text, conver
 
 A line that is only `![caption](path)` uploads that file to the task and shows it in the comment: images inline, other files (PDFs…) as a link named by the caption. Paths may contain spaces; `~/` is your home folder, and a relative path is read from the `-f` file's folder (or the current one). Every file is checked before anything is uploaded. Web addresses in `![…](https://…)` are left as text.
 
+`![caption](attachment:name)` shows a file that's already on the task instead, without uploading it again: name it by its number in `cu show`, its file name (or part of it) or its attachment ID. Use it when editing a comment that has images, since editing replaces the whole comment.
+
 Editing replaces the whole comment. `cu show` prints each comment's ID next to its date. Writing the comment in a file and passing `-f` avoids the shell expanding `$` amounts in double quotes.
 
 ### Fuzzy input

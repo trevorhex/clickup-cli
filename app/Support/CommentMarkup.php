@@ -13,19 +13,23 @@ namespace App\Support;
  * Supported: "# " to "### " headings, "- " / "* " bullets, "1. " numbered
  * items, **bold**, `code`, [text](url) links and @mentions. A line that is only
  * ![caption](path) shows an uploaded file: inline for an image, as a link
- * otherwise. Anything else is plain text.
+ * otherwise; ![caption](attachment:name) shows a file already on the task.
+ * Anything else is plain text.
  */
 class CommentMarkup
 {
     /** A line that is only "![caption](path)"; the path may contain spaces. */
     private const FILE_LINE = '/^!\[([^\]]*)\]\((.+)\)$/u';
 
+    /** Prefix of a "![caption](attachment:…)" line: a file already on the task, not a path. */
+    public const ATTACHMENT = 'attachment:';
+
     /** "@heather" or "@heather.w", but not the "@" in an email address. */
     private const MENTION = '(?<![\w.@])@\w(?:[\w.-]*\w)?';
 
     /**
      * @param  array<string, array{id: int, username: string}>  $people  lowercase name as typed after "@" => user, from resolving mentions()
-     * @param  array<string, array>  $uploads  path as written in files() => the attachment ClickUp returned for it
+     * @param  array<string, array>  $uploads  path as written in files() or attachments() => the task attachment it shows
      * @return list<array>
      */
     public static function toBlocks(string $markdown, array $people = [], array $uploads = []): array
@@ -93,12 +97,32 @@ class CommentMarkup
         $paths = [];
 
         foreach (self::lines($markdown) as $line) {
-            if (preg_match(self::FILE_LINE, trim($line), $m) && ! preg_match('#^[a-z][a-z0-9+.-]*://#i', $m[2])) {
+            if (preg_match(self::FILE_LINE, trim($line), $m)
+                && ! preg_match('#^[a-z][a-z0-9+.-]*://#i', $m[2]) && ! str_starts_with($m[2], self::ATTACHMENT)) {
                 $paths[] = $m[2];
             }
         }
 
         return array_values(array_unique($paths));
+    }
+
+    /**
+     * The task attachments a comment shows again, as written in its
+     * "![caption](attachment:…)" lines (prefix included).
+     *
+     * @return list<string>
+     */
+    public static function attachments(string $markdown): array
+    {
+        $refs = [];
+
+        foreach (self::lines($markdown) as $line) {
+            if (preg_match(self::FILE_LINE, trim($line), $m) && str_starts_with($m[2], self::ATTACHMENT)) {
+                $refs[] = $m[2];
+            }
+        }
+
+        return array_values(array_unique($refs));
     }
 
     /**

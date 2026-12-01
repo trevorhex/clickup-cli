@@ -173,3 +173,52 @@ it('refuses before uploading anything when a file is missing', function () {
 
     Http::assertNothingSent();
 });
+
+it('shows files already on the task from ![caption](attachment:…) without uploading them again', function () {
+    $signed = fn (string $id, string $file) => "https://t1.p.clickup-attachments.com/t1/{$id}/{$file}?authz=signed-token";
+    Http::fake([
+        '*/task/abc123?*' => Http::response(fakeTask(['attachments' => [
+            ['id' => 'a1.png', 'title' => 'Screen shot 1.png', 'extension' => 'png', 'url' => $signed('a1', 'Screen%20shot%201.png'),
+                'thumbnail_large' => $signed('a1', 'a1_large.png'), 'thumbnail_small' => $signed('a1', 'a1_small.png')],
+            ['id' => 'a2.png', 'title' => 'Screen shot 1.png (2).png', 'extension' => 'png', 'url' => $signed('a2', 'x.png')],
+            ['id' => 'b3.pdf', 'title' => 'folio.pdf', 'extension' => 'pdf', 'url' => $signed('b3', 'folio.pdf')],
+        ]])),
+    ]);
+
+    $this->artisan('comment abc123 "Before\n![](attachment:Screen shot 1.png)\n![Printed folio](attachment:3)" -e 8888')
+        ->expectsOutputToContain('Comment 8888 updated')
+        ->assertSuccessful();
+
+    Http::assertNotSent(fn (Request $r) => str_ends_with($r->url(), '/attachment'));
+    Http::assertSent(function (Request $r) {
+        if ($r->method() !== 'PUT' || ! str_ends_with($r->url(), '/comment/8888')) {
+            return false;
+        }
+
+        $blocks = $r['comment'];
+
+        return $blocks[2]['type'] === 'image'
+            && $blocks[2]['image']['id'] === 'a1.png'
+            && $blocks[2]['image']['url'] === 'https://t1.p.clickup-attachments.com/t1/a1/Screen%20shot%201.png'
+            && $blocks[2]['image']['thumbnail_large'] === 'https://t1.p.clickup-attachments.com/t1/a1/a1_large.png'
+            && ! str_contains(json_encode($blocks), 'authz')
+            && $blocks[4] === ['text' => 'Printed folio', 'attributes' => ['link' => 'https://t1.p.clickup-attachments.com/t1/b3/folio.pdf']];
+    });
+});
+
+it('refuses before uploading or posting when an attachment: reference matches nothing', function () {
+    $file = sys_get_temp_dir().'/cu-ref-'.uniqid().'.png';
+    file_put_contents($file, 'PNG');
+    Http::fake([
+        '*/task/abc123?*' => Http::response(fakeTask(['attachments' => [
+            ['id' => 'a1.png', 'title' => 'one.png', 'extension' => 'png', 'url' => 'https://x/one.png'],
+        ]])),
+        '*/task/abc123/attachment' => Http::response(['id' => 'x']),
+    ]);
+
+    $this->artisan("comment abc123 \"![]({$file})\n![](attachment:missing.png)\"")
+        ->expectsOutputToContain('No attachment matches "missing.png"')
+        ->assertFailed();
+
+    Http::assertNotSent(fn (Request $r) => $r->method() !== 'GET');
+});

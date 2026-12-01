@@ -29,14 +29,16 @@ class CommentCommand extends ClickUpCommand
 
         // Check every file before uploading any, so a typo doesn't leave half the files on the task.
         $files = $this->localFiles($message);
+        $refs = CommentMarkup::attachments($message);
 
-        // The comment endpoints need the real task ID, and @mentions need the task's list.
-        if (Client::isCustomId($id) || CommentMarkup::mentions($message) !== []) {
+        // The comment endpoints need the real task ID, @mentions need the task's list,
+        // and "attachment:" lines need the files already on the task.
+        if (Client::isCustomId($id) || CommentMarkup::mentions($message) !== [] || $refs !== []) {
             $task = $this->clickup->task($id, $this->config->get('workspace_id'));
             [$id, $listId] = [$task['id'], (string) $task['list']['id']];
         }
 
-        $uploads = [];
+        $uploads = $refs === [] ? [] : $this->existingAttachments($refs, $this->attachments($task));
         foreach ($files as $written => $path) {
             $uploads[$written] = $this->clickup->uploadAttachment($id, $path);
             $this->line('  <fg=green>✔</> Uploaded <fg=gray>'.basename($path).'</>');
@@ -92,6 +94,34 @@ class CommentCommand extends ClickUpCommand
         }
 
         return $files;
+    }
+
+    /**
+     * Each "attachment:…" reference => the task attachment it names, with the signed
+     * query string dropped from its links, as ClickUp's editor stores them.
+     *
+     * @param  list<string>  $refs
+     * @param  array<int, array>  $attachments
+     * @return array<string, array>
+     */
+    private function existingAttachments(array $refs, array $attachments): array
+    {
+        if ($attachments === []) {
+            throw new RuntimeException('This task has no attachments to show.');
+        }
+
+        $found = [];
+        foreach ($refs as $ref) {
+            $a = $this->findAttachment(trim(substr($ref, strlen(CommentMarkup::ATTACHMENT))), $attachments);
+            foreach (['url', 'thumbnail_large', 'thumbnail_medium', 'thumbnail_small'] as $key) {
+                if (isset($a[$key])) {
+                    $a[$key] = strtok((string) $a[$key], '?');
+                }
+            }
+            $found[$ref] = $a;
+        }
+
+        return $found;
     }
 
     private function lastOwnComment(string $taskId): string

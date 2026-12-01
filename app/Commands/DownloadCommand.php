@@ -3,7 +3,6 @@
 namespace App\Commands;
 
 use App\Support\Format;
-use App\Support\Parse;
 use RuntimeException;
 
 use function Laravel\Prompts\multiselect;
@@ -62,7 +61,7 @@ class DownloadCommand extends ClickUpCommand
 
         if ($wanted !== []) {
             // Each link works once, so never fetch the same attachment twice.
-            return collect($wanted)->map(fn ($w) => $this->match($w, $attachments))->unique('id')->values()->all();
+            return collect($wanted)->map(fn ($w) => $this->findAttachment($w, $attachments))->unique('id')->values()->all();
         }
 
         $labels = array_map(fn ($a) => $a['title'].'  '.Format::bytes($a['size'] ?? null), $attachments);
@@ -77,29 +76,6 @@ class DownloadCommand extends ClickUpCommand
         $picked = multiselect('Which attachments?', $labels, required: true, scroll: 12);
 
         return array_map(fn ($n) => $attachments[$n], $picked);
-    }
-
-    /** @param  array<int, array>  $attachments */
-    private function match(string $wanted, array $attachments): array
-    {
-        if (ctype_digit($wanted)) {
-            return $attachments[(int) $wanted]
-                ?? throw new RuntimeException("There's no attachment #{$wanted} (this task has ".count($attachments).').');
-        }
-
-        foreach ($attachments as $a) {
-            if ($a['id'] === $wanted) {
-                return $a;
-            }
-        }
-
-        $hits = Parse::fuzzy($wanted, array_column($attachments, 'title', 'id'));
-
-        return match (count($hits)) {
-            1 => collect($attachments)->firstWhere('id', array_key_first($hits)),
-            0 => throw new RuntimeException("No attachment matches \"{$wanted}\". Available: ".implode(', ', array_column($attachments, 'title'))),
-            default => throw new RuntimeException("\"{$wanted}\" matches several attachments: ".implode(', ', $hits).'. Use its number from `cu show`.'),
-        };
     }
 
     /**

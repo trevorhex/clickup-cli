@@ -69,6 +69,38 @@ abstract class ClickUpCommand extends Command
     }
 
     /**
+     * One of $attachments by its number in `cu show`, its attachment ID, its exact
+     * file name, or part of the file name.
+     *
+     * @param  array<int, array>  $attachments  from attachments()
+     */
+    protected function findAttachment(string $wanted, array $attachments): array
+    {
+        if (ctype_digit($wanted)) {
+            return $attachments[(int) $wanted]
+                ?? throw new RuntimeException("There's no attachment #{$wanted} (this task has ".count($attachments).').');
+        }
+
+        foreach ($attachments as $a) {
+            if ($a['id'] === $wanted) {
+                return $a;
+            }
+        }
+
+        // An exact file name wins over a partial one ("shot 1.png" vs "shot 1.png (2)").
+        $exact = array_filter($attachments, fn ($a) => ($a['title'] ?? null) === $wanted);
+        $hits = $exact !== []
+            ? array_column($exact, 'title', 'id')
+            : Parse::fuzzy($wanted, array_column($attachments, 'title', 'id'));
+
+        return match (count($hits)) {
+            1 => collect($attachments)->firstWhere('id', array_key_first($hits)),
+            0 => throw new RuntimeException("No attachment matches \"{$wanted}\". Available: ".implode(', ', array_column($attachments, 'title'))),
+            default => throw new RuntimeException("\"{$wanted}\" matches several attachments: ".implode(', ', $hits).'. Use its number from `cu show`.'),
+        };
+    }
+
+    /**
      * Resolve a list from an ID or partial name, prompting when several match.
      *
      * @return array{id: string, name: string, path: string}

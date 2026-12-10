@@ -56,6 +56,11 @@ it('requires every keyword to match', function () {
     $this->artisan('search spa refund')
         ->expectsOutputToContain('No tasks match "spa" "refund". Add --closed')
         ->assertSuccessful();
+
+    // Keywords are escaped, not read as console styles.
+    Artisan::call('search', ['keywords' => ['<fg=red>x']]);
+
+    expect(Artisan::output())->toContain('No tasks match "<fg=red>x".');
 });
 
 it('matches tags', function () {
@@ -67,29 +72,70 @@ it('matches tags', function () {
 });
 
 it('passes --mine, --closed and a list ID to ClickUp', function () {
-    Http::fake(['*' => Http::response(['tasks' => [], 'last_page' => true])]);
+    Http::fake([...fakeHierarchy(), '*' => Http::response(['tasks' => [], 'last_page' => true])]);
 
-    $this->artisan('search invoice --mine --closed -l 123')->assertSuccessful();
+    $this->artisan('search invoice --mine --closed -l 2')->assertSuccessful();
 
     Http::assertSent(function (Request $request) {
         $url = urldecode($request->url());
 
         return str_contains($url, 'assignees[]=42')
             && str_contains($url, 'include_closed=true')
-            && str_contains($url, 'list_ids[]=123');
+            && str_contains($url, 'list_ids[]=2');
     });
 });
 
-it('filters by partial list name locally', function () {
-    Http::fake(['*' => Http::response(['tasks' => [
+it('turns a partial list name into list IDs for ClickUp', function () {
+    Http::fake([...fakeHierarchy(), '*' => Http::response(['tasks' => [
         fakeTask(['id' => 'a1', 'name' => 'Fix invoice totals', 'list' => ['name' => 'Billing']]),
-        fakeTask(['id' => 'b2', 'name' => 'Invoice email copy']),
     ], 'last_page' => true])]);
 
     $this->artisan('search invoice -l bill')
         ->expectsOutputToContain('Fix invoice totals')
-        ->doesntExpectOutputToContain('Invoice email copy')
         ->assertSuccessful();
+
+    Http::assertSent(fn (Request $r) => str_contains(urldecode($r->url()), '/team/900/task?')
+        && str_contains(urldecode($r->url()), 'list_ids[]=2&list_ids[]=3'));
+});
+
+it('searches for the keyword 0', function () {
+    Http::fake(['*' => Http::response(['tasks' => [
+        fakeTask(['id' => 'a1', 'name' => 'Invoice 1042']),
+        fakeTask(['id' => 'b2', 'name' => 'Invoice 913']),
+    ], 'last_page' => true])]);
+
+    $this->artisan('search invoice 0')
+        ->expectsOutputToContain('Invoice 1042')
+        ->doesntExpectOutputToContain('Invoice 913')
+        ->assertSuccessful();
+});
+
+it('rejects a --limit below 1 before searching', function () {
+    Http::fake();
+
+    $this->artisan('search invoice --limit=-3')
+        ->expectsOutputToContain('--limit must be a whole number')
+        ->assertFailed();
+
+    Http::assertNothingSent();
+});
+
+it('matches a phrase across odd spacing in a task name', function () {
+    Http::fake(['*' => Http::response(['tasks' => [fakeTask(['name' => "Gift  card\tcheckout"])], 'last_page' => true])]);
+
+    Artisan::call('search', ['keywords' => ['gift card']]);
+
+    expect(Artisan::output())->toContain('Gift card checkout');
+});
+
+it('shows both the description snippet and the matching tags', function () {
+    Http::fake(['*' => Http::response(['tasks' => [
+        fakeTask(['name' => 'Menu update', 'text_content' => 'New spa prices for winter', 'tags' => [['name' => 'payments']]]),
+    ], 'last_page' => true])]);
+
+    Artisan::call('search', ['keywords' => ['spa', 'payments']]);
+
+    expect(Artisan::output())->toContain('New spa prices')->toContain('#payments');
 });
 
 it('outputs matches as JSON', function () {

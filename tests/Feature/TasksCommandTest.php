@@ -47,19 +47,58 @@ it('lists the statuses it saw when no status matches', function () {
         ->assertSuccessful();
 });
 
-it('filters by partial list name and search text locally', function () {
-    Http::fake(['*' => Http::response(['tasks' => [
-        fakeTask(['id' => 'a1', 'name' => 'Fix booking calendar']),
-        fakeTask(['id' => 'b2', 'name' => 'Fix invoice totals', 'list' => ['name' => 'Billing']]),
+it('sends every list whose name contains -l to ClickUp, and filters search text locally', function () {
+    Http::fake([...fakeHierarchy(), '*' => Http::response(['tasks' => [
+        fakeTask(['id' => 'a1', 'name' => 'Fix invoice totals', 'list' => ['name' => 'Billing']]),
         fakeTask(['id' => 'c3', 'name' => 'Spa menu copy']),
     ], 'last_page' => true])]);
 
-    $this->artisan('tasks fix --list=spa')
-        ->expectsOutputToContain('Fix booking calendar')
-        ->doesntExpectOutputToContain('Fix invoice totals')
+    $this->artisan('tasks fix --list=bill')
+        ->expectsOutputToContain('Fix invoice totals')
         ->doesntExpectOutputToContain('Spa menu copy')
         ->assertSuccessful();
+
+    Http::assertSent(function (Request $request) {
+        $url = urldecode($request->url());
+
+        return str_contains($url, '/team/900/task?')
+            && str_contains($url, 'list_ids[]=2&list_ids[]=3')
+            && ! str_contains($url, 'list_ids[]=1');
+    });
 });
+
+it('treats a digits-only -l as a list name when a list is called that', function () {
+    Http::fake([...fakeHierarchy(), '*' => Http::response(['tasks' => [], 'last_page' => true])]);
+
+    $this->artisan('tasks -l 2024')->assertSuccessful();
+
+    // "2024" is also list 2024's ID, which wins.
+    Http::assertSent(fn (Request $r) => str_contains(urldecode($r->url()), 'list_ids[]=2024'));
+
+    $this->artisan('tasks -l 202')->assertSuccessful();
+
+    Http::assertSent(fn (Request $r) => str_contains(urldecode($r->url()), 'list_ids[]=55'));
+});
+
+it('fails when no list matches -l', function () {
+    Http::fake([...fakeHierarchy(), '*' => Http::response(['tasks' => [], 'last_page' => true])]);
+
+    $this->artisan('tasks -l nowhere')
+        ->expectsOutputToContain('No list matches "nowhere"')
+        ->assertFailed();
+
+    Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/team/900/task'));
+});
+
+it('rejects a --limit below 1 or not a number', function (string $limit) {
+    Http::fake();
+
+    $this->artisan("tasks --limit={$limit}")
+        ->expectsOutputToContain('--limit must be a whole number')
+        ->assertFailed();
+
+    Http::assertNothingSent();
+})->with(['0', '-3', 'abc']);
 
 it('follows pagination until the last page', function () {
     Http::fakeSequence()

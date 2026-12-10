@@ -52,7 +52,7 @@ Matching ignores case, spaces, dashes and underscores, and prefers an exact matc
 - **Statuses**: `-s prog` finds "in progress" and `-s todo` finds "to do".
   - In `cu create`/`cu update`, if several statuses match you're asked to pick (or shown the options with `--no-interaction`).
   - In `cu tasks`, every matching status is included. Closed tasks are only fetched with `--closed`, so `-s done` needs it too. If nothing matches, `cu tasks` lists the statuses it found.
-- **Lists**: in `cu create -l`, a partial name or path (`-l "spa book"`), or an ID. If several match, you're asked to pick. In `cu tasks -l`, any list whose name contains the text is included.
+- **Lists**: in `cu create -l`, a partial name or path (`-l "spa book"`), or an ID. If several match, you're asked to pick. In `cu tasks -l` and `cu search -l`, every list whose name contains the text is included (a list ID picks just that list), and ClickUp only sends tasks from those lists.
 - **Priority**: `urgent`, `high`, `normal`, `low`, any prefix of those (`u`, `h`…), `1`–`4`, or `none`
 - **Dates** (`create`/`update -d`): `today`, `tomorrow`, `fri`, `next monday`, `+3d`, `+2w`, `2026-11-05`, or `none` to clear. `cu tasks -d` only takes `today`, `overdue`, `week` or `YYYY-MM-DD`. `week` and a date mean "due on or before", so they include overdue tasks.
 - **Assignees**: `me`, part of a username or email, or a user ID. A partial name has to match exactly one person in the list.

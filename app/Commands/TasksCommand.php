@@ -15,7 +15,7 @@ class TasksCommand extends ClickUpCommand
     protected $signature = 'tasks
         {search? : Only tasks whose name contains this text}
         {--s|status=* : Status to include, partial match (repeatable), e.g. -s prog -s review}
-        {--l|list= : List name (partial match) or list ID}
+        {--l|list= : List ID, or part of a list name (every match is included)}
         {--d|due= : today, overdue, week, or a YYYY-MM-DD date (due on/before)}
         {--closed : Include closed tasks}
         {--everyone : Tasks for all assignees, not just you}
@@ -27,13 +27,14 @@ class TasksCommand extends ClickUpCommand
 
     protected function perform(): int
     {
+        $limit = $this->limit();
         $result = $this->clickup->workspaceTasks($this->workspaceId(), $this->apiFilters($this->userId()));
         $tasks = collect($result['tasks']);
 
         $seenStatuses = $tasks->pluck('status.status')->unique()->sort()->values();
         $tasks = $this->sort($this->localFilters($tasks));
         $total = $tasks->count();
-        $tasks = $tasks->take((int) $this->option('limit'));
+        $tasks = $tasks->take($limit);
 
         if ($this->option('json')) {
             $this->line($tasks->values()->toJson(JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
@@ -89,8 +90,8 @@ class TasksCommand extends ClickUpCommand
             $filters['assignees'] = [$userId];
         }
 
-        if (($list = $this->option('list')) && ctype_digit($list)) {
-            $filters['list_ids'] = [$list];
+        if (($list = $this->option('list')) !== null) {
+            $filters['list_ids'] = $this->listIds($list);
         }
 
         if ($due = $this->option('due')) {
@@ -134,10 +135,6 @@ class TasksCommand extends ClickUpCommand
 
         if ($search = $this->argument('search')) {
             $tasks = $tasks->filter(fn ($t) => Str::contains($t['name'], $search, ignoreCase: true));
-        }
-
-        if (($list = $this->option('list')) && ! ctype_digit($list)) {
-            $tasks = $tasks->filter(fn ($t) => Str::contains($t['list']['name'] ?? '', $list, ignoreCase: true));
         }
 
         return $tasks->values();

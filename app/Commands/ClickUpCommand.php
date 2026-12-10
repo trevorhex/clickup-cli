@@ -7,6 +7,7 @@ use App\ClickUp\Hierarchy;
 use App\Support\CommentMarkup;
 use App\Support\Parse;
 use App\Support\UserConfig;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LaravelZero\Framework\Commands\Command;
 use RuntimeException;
@@ -137,6 +138,53 @@ abstract class ClickUpCommand extends Command
         $id = select('Which list?', $matches->pluck('path', 'id')->all(), scroll: 12);
 
         return $matches->firstWhere('id', (string) $id);
+    }
+
+    /**
+     * IDs of the list with ID $query, or else of every list whose name contains it.
+     * Sent to ClickUp as list_ids[], so a name narrows what's fetched, not just what's shown.
+     *
+     * @return list<string>
+     */
+    protected function listIds(string $query): array
+    {
+        // The list cache is up to an hour old, so look again before giving up.
+        foreach ([false, true] as $refresh) {
+            $lists = $this->hierarchy()->lists($refresh);
+
+            if ($lists->contains('id', $query)) {
+                return [$query];
+            }
+
+            $ids = $lists
+                ->filter(fn ($l) => Str::contains($l['name'], $query, ignoreCase: true))
+                ->pluck('id')
+                ->values()
+                ->all();
+
+            if ($ids !== []) {
+                return $ids;
+            }
+        }
+
+        // A list we can't see in the hierarchy, such as one reached through a shared task.
+        if (ctype_digit($query)) {
+            return [$query];
+        }
+
+        throw new RuntimeException("No list matches \"{$query}\". Try `cu lists`.");
+    }
+
+    /** --limit as a positive whole number. */
+    protected function limit(): int
+    {
+        $limit = (string) $this->option('limit');
+
+        if (! ctype_digit($limit) || (int) $limit < 1) {
+            throw new RuntimeException("--limit must be a whole number of 1 or more, not \"{$limit}\".");
+        }
+
+        return (int) $limit;
     }
 
     /**

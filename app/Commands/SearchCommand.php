@@ -14,7 +14,7 @@ class SearchCommand extends ClickUpCommand
         {keywords* : Words to find (all must match). Quote a phrase to match it whole}
         {--mine : Only tasks assigned to you}
         {--closed : Include closed tasks}
-        {--l|list= : List name (partial match) or list ID}
+        {--l|list= : List ID, or part of a list name (every match is searched)}
         {--limit=25 : Max rows to show}
         {--json : Output raw JSON}';
 
@@ -23,8 +23,8 @@ class SearchCommand extends ClickUpCommand
     protected function perform(): int
     {
         $terms = collect($this->argument('keywords'))
-            ->map(fn ($k) => trim(preg_replace('/\s+/', ' ', $k)))
-            ->filter()
+            ->map(fn ($k) => self::squish($k))
+            ->filter(fn ($k) => $k !== '')
             ->unique(fn ($k) => mb_strtolower($k))
             ->values();
 
@@ -32,14 +32,11 @@ class SearchCommand extends ClickUpCommand
             throw new RuntimeException('Give at least one keyword, e.g. `cu search invoice`.');
         }
 
+        $limit = $this->limit();
         $result = $this->clickup->workspaceTasks($this->workspaceId(), $this->apiFilters());
 
         $matches = collect($result['tasks'])
-            ->when(
-                ($list = $this->option('list')) && ! ctype_digit($list),
-                fn ($tasks) => $tasks->filter(fn ($t) => Str::contains($t['list']['name'] ?? '', $list, ignoreCase: true)),
-            )
-            ->filter(fn ($t) => $terms->every(fn ($term) => Str::contains($this->haystack($t), $term, ignoreCase: true)))
+            ->filter(fn ($t) => $terms->every(fn ($term) => self::contains($this->haystack($t), $term)))
             ->sortBy([
                 // Tasks with more of the keywords in their name first, then the most recently updated.
                 fn ($a, $b) => $this->nameHits($b, $terms) <=> $this->nameHits($a, $terms),
@@ -48,7 +45,7 @@ class SearchCommand extends ClickUpCommand
             ->values();
 
         $total = $matches->count();
-        $shown = $matches->take((int) $this->option('limit'));
+        $shown = $matches->take($limit);
 
         if ($this->option('json')) {
             $this->line($shown->toJson(JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
@@ -62,7 +59,8 @@ class SearchCommand extends ClickUpCommand
 
         if ($shown->isEmpty()) {
             $closed = $this->option('closed') ? '' : ' Add --closed to search closed tasks too.';
-            $this->info("  No tasks match \"{$terms->implode('" "')}\".{$closed}");
+            $quoted = $terms->map(fn ($t) => '"'.OutputFormatter::escape($t).'"')->implode(' ');
+            $this->info("  No tasks match {$quoted}.{$closed}");
             $this->truncationWarning($result['complete']);
 
             return self::SUCCESS;
@@ -72,7 +70,7 @@ class SearchCommand extends ClickUpCommand
             ['ID', 'Task', 'Status', 'List', 'Match'],
             $shown->map(fn ($t) => [
                 '<fg=gray>'.Format::taskId($t).'</>',
-                $this->highlight(Str::limit($t['name'], 50), $terms),
+                $this->highlight(Str::limit(self::squish($t['name']), 50), $terms),
                 Format::status($t['status']),
                 OutputFormatter::escape(Str::limit($t['list']['name'] ?? '', 22)),
                 $this->matchContext($t, $terms),
@@ -97,8 +95,8 @@ class SearchCommand extends ClickUpCommand
             $filters['assignees'] = [$this->userId()];
         }
 
-        if (($list = $this->option('list')) && ctype_digit($list)) {
-            $filters['list_ids'] = [$list];
+        if (($list = $this->option('list')) !== null) {
+            $filters['list_ids'] = $this->listIds($list);
         }
 
         return $filters;
@@ -116,8 +114,8 @@ class SearchCommand extends ClickUpCommand
     {
         return implode("\n", [
             $task['custom_id'] ?? '',
-            $task['name'],
-            preg_replace('/\s+/u', ' ', $this->description($task)),
+            self::squish($task['name']),
+            self::squish($this->description($task)),
             ...array_map(fn ($tag) => '#'.$tag['name'], $task['tags'] ?? []),
         ]);
     }
@@ -127,44 +125,60 @@ class SearchCommand extends ClickUpCommand
         return (string) (($task['text_content'] ?? '') ?: ($task['description'] ?? ''));
     }
 
+    /** Trim and collapse runs of whitespace (including newlines) to one space. */
+    private static function squish(string $text): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', $text));
+    }
+
+    /** Case-insensitive search the same way the filter matches (Str::contains lowercases with mb_strtolower). */
+    private static function contains(string $haystack, string $term): bool
+    {
+        return Str::contains($haystack, $term, ignoreCase: true);
+    }
+
     private function nameHits(array $task, Collection $terms): int
     {
-        return $terms->filter(fn ($term) => Str::contains($task['name'], $term, ignoreCase: true))->count();
+        return $terms->filter(fn ($term) => self::contains(self::squish($task['name']), $term))->count();
     }
 
     /**
      * Where the keywords the name doesn't show were found: a snippet of the
-     * description, or the matching tags.
+     * description and/or the matching tags.
      */
     private function matchContext(array $task, Collection $terms): string
     {
-        $missing = $terms->reject(fn ($term) => Str::contains($task['name'], $term, ignoreCase: true));
+        $missing = $terms->reject(fn ($term) => self::contains(self::squish($task['name']), $term));
 
         if ($missing->isEmpty()) {
             return '';
         }
 
-        $description = trim(preg_replace('/\s+/u', ' ', $this->description($task)));
+        $parts = [];
+        $description = self::squish($this->description($task));
+        $lower = mb_strtolower($description);
         $positions = $missing
-            ->map(fn ($term) => mb_stripos($description, $term))
+            ->map(fn ($term) => mb_strpos($lower, mb_strtolower($term)))
             ->filter(fn ($pos) => $pos !== false);
 
         if ($positions->isNotEmpty()) {
             $start = max(0, $positions->min() - 20);
             $snippet = mb_substr($description, $start, 60);
             $snippet = ($start > 0 ? '…' : '').$snippet.($start + 60 < mb_strlen($description) ? '…' : '');
-
-            return '<fg=gray>'.$this->highlight($snippet, $terms, '</><options=bold>', '</><fg=gray>').'</>';
+            $parts[] = '<fg=gray>'.$this->highlight($snippet, $terms, '</><options=bold>', '</><fg=gray>').'</>';
         }
 
+        // Tags for any keyword the snippet doesn't show.
+        $unshown = $missing->reject(fn ($term) => isset($snippet) && self::contains($snippet, $term));
         $tags = collect($task['tags'] ?? [])
-            ->pluck('name')
-            ->filter(fn ($tag) => $missing->contains(fn ($term) => Str::contains('#'.$tag, $term, ignoreCase: true)))
-            ->map(fn ($tag) => '#'.$tag);
+            ->map(fn ($tag) => '#'.$tag['name'])
+            ->filter(fn ($tag) => $unshown->contains(fn ($term) => self::contains($tag, $term)));
 
-        return $tags->isNotEmpty()
-            ? '<fg=magenta>'.OutputFormatter::escape($tags->implode(' ')).'</>'
-            : '<fg=gray>ID</>';
+        if ($tags->isNotEmpty()) {
+            $parts[] = '<fg=magenta>'.OutputFormatter::escape($tags->implode(' ')).'</>';
+        }
+
+        return $parts === [] ? '<fg=gray>ID</>' : implode(' ', $parts);
     }
 
     /** Escape $text for the console and bold each keyword in it. */

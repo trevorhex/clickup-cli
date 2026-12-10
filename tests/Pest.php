@@ -85,3 +85,17 @@ function fakeStatuses(): array
         ['status' => 'complete', 'type' => 'closed'],
     ]];
 }
+
+/**
+ * Fake responses for walking the list hierarchy: one space with the given
+ * folderless lists (id => name), and nothing shared.
+ */
+function fakeHierarchy(array $lists = ['1' => 'Spa Bookings', '2' => 'Billing', '3' => 'Billing Archive', '2024' => 'Q3 Roadmap', '55' => '2024']): array
+{
+    return [
+        '*/team/900/space*' => Http::response(['spaces' => [['id' => 's1', 'name' => 'Ops']]]),
+        '*/space/s1/list*' => Http::response(['lists' => collect($lists)->map(fn ($name, $id) => ['id' => (string) $id, 'name' => $name])->values()->all()]),
+        '*/space/s1/folder*' => Http::response(['folders' => []]),
+        '*/team/900/shared*' => Http::response(['shared' => ['tasks' => [], 'lists' => [], 'folders' => []]]),
+    ];
+}

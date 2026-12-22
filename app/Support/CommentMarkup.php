@@ -11,7 +11,8 @@ namespace App\Support;
  * shows Markdown literally, so comments are sent as blocks instead.
  *
  * Supported: "# " to "### " headings, "- " / "* " bullets, "1. " numbered
- * items, **bold**, `code`, [text](url) links and @mentions. A line that is only
+ * items (indent them for sub-items, any consistent width), **bold**, `code`,
+ * [text](url) links and @mentions. A line that is only
  * ![caption](path) shows an uploaded file: inline for an image, as a link
  * otherwise; ![caption](attachment:name) shows a file already on the task.
  * Anything else is plain text.
@@ -35,16 +36,30 @@ class CommentMarkup
     public static function toBlocks(string $markdown, array $people = [], array $uploads = []): array
     {
         $blocks = [];
+        // The indent width of each open list level, outermost first
+        $levels = [];
 
         foreach (self::lines($markdown) as $line) {
             if (preg_match(self::FILE_LINE, trim($line), $m) && isset($uploads[$m[2]])) {
                 $blocks[] = self::fileBlock($uploads[$m[2]], $m[1]);
                 $blocks[] = ['text' => "\n", 'attributes' => []];
+                $levels = [];
 
                 continue;
             }
 
-            [$format, $content] = self::lineFormat($line);
+            [$format, $content, $width] = self::lineFormat($line);
+
+            if (isset($format['list'])) {
+                $depth = self::depth($levels, $width);
+                if ($depth > 0) {
+                    // ClickUp nests a list item with "indent" on its line break, as its editor does
+                    $format['indent'] = $depth;
+                }
+            } elseif (trim($line) !== '') {
+                // Text between items ends the list; a blank line doesn't
+                $levels = [];
+            }
 
             array_push($blocks, ...self::inline($content, $people));
             $blocks[] = ['text' => "\n", 'attributes' => $format];
@@ -166,15 +181,39 @@ class CommentMarkup
         return preg_split('/(\*\*.+?\*\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\)|'.self::MENTION.')/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
     }
 
-    /** @return array{0: array, 1: string} the "\n" attributes and the line without its marker */
+    /**
+     * @return array{0: array, 1: string, 2: int} the "\n" attributes, the line without its marker, and a
+     *                                            list item's indent width (a tab counts as four spaces)
+     */
     private static function lineFormat(string $line): array
     {
+        $width = fn (string $indent): int => strlen(str_replace("\t", '    ', $indent));
+
         return match (true) {
-            (bool) preg_match('/^(#{1,3})\s+(.*)$/', $line, $m) => [['header' => strlen($m[1])], $m[2]],
-            (bool) preg_match('/^[-*]\s+(.*)$/', $line, $m) => [['list' => ['list' => 'bullet']], $m[1]],
-            (bool) preg_match('/^\d+[.)]\s+(.*)$/', $line, $m) => [['list' => ['list' => 'ordered']], $m[1]],
-            default => [[], $line],
+            (bool) preg_match('/^(#{1,3})\s+(.*)$/', $line, $m) => [['header' => strlen($m[1])], $m[2], 0],
+            (bool) preg_match('/^([ \t]*)[-*]\s+(.*)$/', $line, $m) => [['list' => ['list' => 'bullet']], $m[2], $width($m[1])],
+            (bool) preg_match('/^([ \t]*)\d+[.)]\s+(.*)$/', $line, $m) => [['list' => ['list' => 'ordered']], $m[2], $width($m[1])],
+            default => [[], $line, 0],
         };
+    }
+
+    /**
+     * How deep a list item sits, from its indent and the levels open above it: more indent than the
+     * item before opens a level, less closes levels back to the one it lines up with. Any consistent
+     * width works (two spaces, four, a tab).
+     *
+     * @param  list<int>  $levels  indent width of each open level, outermost first; updated in place
+     */
+    private static function depth(array &$levels, int $width): int
+    {
+        while (count($levels) > 1 && end($levels) > $width) {
+            array_pop($levels);
+        }
+        if ($levels === [] || $width > end($levels)) {
+            $levels[] = $width;
+        }
+
+        return count($levels) - 1;
     }
 
     /** @return list<array> */

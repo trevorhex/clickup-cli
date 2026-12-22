@@ -35,7 +35,7 @@ Note that `-c` means a comment count in `show` but comment text in `update`.
 
 ### Comment formatting
 
-Comments (`cu comment` and `cu update -c`) are sent as ClickUp rich text, converted from a little Markdown: `### Heading` (`#` and `##` work too), `- item` or `* item` bullets, `1. item` numbered lists, `**bold**`, `` `code` `` and `[text](url)` links. Everything else is plain text.
+Comments (`cu comment` and `cu update -c`) are sent as ClickUp rich text, converted from a little Markdown: `### Heading` (`#` and `##` work too), `- item` or `* item` bullets, `1. item` numbered lists (indent an item, e.g. two spaces, to make it a sub-item), `**bold**`, `` `code` `` and `[text](url)` links. Everything else is plain text.
 
 `@name` tags (and notifies) a person who's a member of the task's list, matched like assignees: `@heather` finds Heather Worthan, as does part of their email. If two people match, use more of the name with the spaces dropped (`@heatherw`). A handle that matches nobody stays plain text with a warning, and an email address like `a@b.com` is never treated as a mention. `@` inside `` `code` ``, `**bold**` or a link isn't a tag either.
 
